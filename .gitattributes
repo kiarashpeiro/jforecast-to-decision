@@ -1,0 +1,6 @@
+* text=auto
+*.parquet binary
+*.duckdb binary
+*.png binary
+*.jpg binary
+*.zip binary
