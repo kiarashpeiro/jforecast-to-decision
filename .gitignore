@@ -1,0 +1,39 @@
+# --- Python ---
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# --- Data artifacts (never redistribute M5 data) ---
+data/raw/
+data/interim/
+data/processed/
+*.parquet
+*.duckdb
+*.duckdb.wal
+*.csv
+!tests/fixtures/*.csv
+
+# --- MLflow / experiment tracking ---
+mlruns/
+mlartifacts/
+
+# --- Node / dashboard ---
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+dashboard/prisma/*.db
+dashboard/prisma/*.db-journal
+
+# --- Environment / IDE ---
+.env
+.env.local
+.vscode/
+.idea/
