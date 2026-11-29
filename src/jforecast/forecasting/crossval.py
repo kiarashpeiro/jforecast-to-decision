@@ -70,8 +70,9 @@ def run_cross_validation(
     with Warehouse.open(paths) as wh:
         if depts is None:
             depts = [
-                r[0]
-                for r in wh.sql("SELECT DISTINCT dept_id FROM fact_sales ORDER BY dept_id").fetchall()
+                r[0] for r in wh.sql(
+                    "SELECT DISTINCT dept_id FROM fact_sales ORDER BY dept_id"
+                ).fetchall()
             ]
         for dept in depts:
             df = _sales_frame(wh, dept, limit_series)
@@ -106,32 +107,34 @@ def run_final_forecast(
     """
     runs: list[ForecastRun] = []
     with Warehouse.open(paths) as wh:
-        # sales_long_full covers d_1914…d_1941 actuals; sales_long stops at d_1913.
+        # ANTI-LEAKAGE: training uses sales_long (d_1…d_1913) ONLY. The full
+        # table (through d_1941) is never passed to the models — it is the
+        # scored window's ground truth, joined only at evaluation time.
         full = paths.interim / "sales_long_full.parquet"
         if not full.exists():
             raise FileNotFoundError(
                 "sales_long_full.parquet missing — re-run `jforecast ingest --evaluation`"
             )
         wh.con.execute(
-            f"CREATE OR REPLACE VIEW fact_sales_eval AS "
-            f"SELECT s.unique_id, s.ds, s.y, i.dept_id, i.store_id, i.state_id "
+            "CREATE OR REPLACE VIEW fact_sales_eval AS "
+            f"SELECT s.unique_id, s.ds, s.y, i.dept_id, i.store_id, i.state_id, i.cat_id "
             f"FROM read_parquet('{full.as_posix()}') s "
             f"JOIN read_parquet('{(paths.interim / 'items.parquet').as_posix()}') i "
             f"USING (unique_id)"
         )
         if depts is None:
             depts = [r[0] for r in wh.sql(
-                "SELECT DISTINCT dept_id FROM fact_sales_eval ORDER BY dept_id").fetchall()]
+                "SELECT DISTINCT dept_id FROM fact_sales ORDER BY dept_id").fetchall()]
         for dept in depts:
             where = f"WHERE dept_id = '{dept}'" if dept else ""
             limit_sql = (
-                f"WHERE unique_id IN (SELECT unique_id FROM fact_sales_eval {where} "
+                f"WHERE unique_id IN (SELECT unique_id FROM fact_sales {where} "
                 f"GROUP BY unique_id ORDER BY unique_id LIMIT {limit_series})"
                 if limit_series
                 else where
             )
             df = prepare_frame(
-                wh.sql(f"SELECT unique_id, ds, y FROM fact_sales_eval {limit_sql} "
+                wh.sql(f"SELECT unique_id, ds, y FROM fact_sales {limit_sql} "
                        f"ORDER BY unique_id, ds").df()
             )
             sf = build_ensemble(h=h, n_jobs=n_jobs, conformal=level is not None,

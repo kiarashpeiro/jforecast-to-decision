@@ -1,0 +1,88 @@
+// JForecast dashboard store — a reader of pipeline artifacts (data/processed).
+// The seed script (scripts/seed.mjs) is deterministic; the UI never recomputes,
+// so numbers shown here are exactly the numbers in the reports.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = "file:./dev.db"
+}
+
+model WrmsseRow {
+  id      Int    @id @default(autoincrement())
+  model   String // "Ensemble" or a benchmark method name
+  wrmsse  Float
+  split   String @default("validation") // validation round, official weights
+  context String @default("reproduction") // reproduction | official-evaluation
+}
+
+model StoreMetric {
+  id       Int    @id @default(autoincrement())
+  storeId  String
+  model    String
+  wape     Float
+  dept     String?
+}
+
+model SeriesSnapshot {
+  id        Int    @id @default(autoincrement())
+  uniqueId  String @unique
+  itemId    String
+  deptId    String
+  storeId   String
+  stateId   String
+  catId     String
+  // compact arrays of 28 values each (validation-round horizon)
+  actual    String // JSON array of floats
+  forecast  String // JSON array (ensemble, clipped ≥ 0)
+  wape      Float?
+  horizonUnits Float
+}
+
+model PolicyRow {
+  id            Int    @id @default(autoincrement())
+  uniqueId      String
+  policy        String // "QR" | "SS"
+  paramQ        Float?
+  paramR        Float?
+  paramS        Float?
+  paramSs       Float? // "S" of (s,S)
+  sbClass       String
+  policyMode    String
+  muForecast    Float
+  sigmaHistory  Float
+  unitPrice     Float
+  safetyStock   Float
+  costDayAnalytical Float
+  fillRateAnalytical Float?
+}
+
+model CostCurvePoint {
+  id          Int    @id @default(autoincrement())
+  uniqueId    String
+  sMultiplier Float
+  s           Float
+  S           Float
+  totalCost   Float
+  fillRate    Float
+  csl         Float?
+  avgOnHand   Float
+}
+
+model BacktestSummary {
+  id            Int    @id @default(autoincrement())
+  policySet     String // "optimized" | "heuristic"
+  totalCost     Float
+  holdingCost   Float
+  orderingCost  Float
+  shortageCost  Float
+  unitsDemanded Float
+  unitsFilled   Float
+  unitsLost     Float
+  fillRate      Float
+  costPerUnitFilled Float
+  nSeries       Int
+}

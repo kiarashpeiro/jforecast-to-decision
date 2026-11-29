@@ -38,19 +38,17 @@ class Warehouse:
     interim_dir: Path
 
     @classmethod
-    def open(cls, paths: Paths, read_only: bool = True) -> Warehouse:
+    def open(cls, paths: Paths, read_only: bool = False) -> Warehouse:
         interim = paths.interim
         if not (interim / "sales_long.parquet").exists():
             raise FileNotFoundError(
                 f"No Parquet store at {interim}. Run `jforecast ingest` first."
             )
-        paths.warehouse.parent.mkdir(parents=True, exist_ok=True)
-        # The .duckdb file only holds views over Parquet; create it on first use
-        # even when read_only was requested (views are re-registered below anyway).
-        if read_only and not paths.warehouse.exists():
-            con = duckdb.connect(str(paths.warehouse))
-        else:
-            con = duckdb.connect(str(paths.warehouse), read_only=read_only)
+        # In-memory connection: every view is a zero-copy query over Parquet, so
+        # there is nothing to persist — and an in-memory DB never locks a file,
+        # which lets pipeline stages run concurrently. (`paths.warehouse` remains
+        # a config slot for future materialized aggregates.)
+        con = duckdb.connect(":memory:")
         wh = cls(con=con, interim_dir=interim)
         wh._create_views()
         return wh

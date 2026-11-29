@@ -28,15 +28,15 @@ from typing import TYPE_CHECKING
 from statsforecast import StatsForecast
 from statsforecast.models import (
     ADIDA,
+    IMAPA,
+    TSB,
     AutoETS,
     CrostonClassic,
     CrostonSBA,
-    IMAPA,
     Naive,
     SeasonalNaive,
     SimpleExponentialSmoothing,
     Theta,
-    TSB,
 )
 from statsforecast.utils import ConformalIntervals
 

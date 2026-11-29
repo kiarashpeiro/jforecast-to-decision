@@ -91,7 +91,6 @@ def evaluate_cv(paths: Paths, h: int = 28) -> EvalTables:
     wide = cv.pivot_table(index="unique_id", columns="ds",
                           values=["y", *model_cols], aggfunc="first")
     y_mat = wide["y"].to_numpy()
-    ds_cols = wide.columns.levels[1] if isinstance(wide.columns, pd.MultiIndex) else wide.columns
 
     per_series_rows = []
     for model in model_cols:

@@ -42,18 +42,27 @@ def wape(actual: np.ndarray, predicted: np.ndarray) -> float:
 def rmsse_scale(history: np.ndarray, season_length: int = 1) -> np.ndarray:
     """M5 RMSSE denominator, vectorized over rows of ``history`` (series × days).
 
-    ``scale = sqrt( (1/(n−s)) Σ_{t=s+1..n} (y_t − y_{t−s})² )``. The M5
-    competition uses ``s = 1`` (their published formula), so that is the default.
-    Rows with constant history (scale = 0) yield NaN — they cannot be scored.
+    ``scale = sqrt( (1/(n−s)) Σ_{t=s+1..n} (y_t − y_{t−s})² )`` with ``s = 1``
+    (the M5 published formula). Matches the official R: each row is trimmed at
+    its **first non-zero day** before differencing (pre-launch zeros are
+    structural, not demand signal). Rows with constant trimmed history
+    (scale = 0) yield NaN — they cannot be scored.
     """
     history = np.asarray(history, dtype=np.float64)
     if history.ndim != 2 or history.shape[1] <= season_length:
         raise ValueError("history must be 2-D (series × days) with > season_length days")
-    diffs = history[:, season_length:] - history[:, :-season_length]
-    denom = history.shape[1] - season_length
-    ms = (diffs ** 2).sum(axis=1) / denom
-    out = np.sqrt(ms)
-    out[out == 0.0] = np.nan
+    nonzero = history > 0
+    starts = np.where(nonzero.any(axis=1), nonzero.argmax(axis=1), 0)
+    out = np.full(history.shape[0], np.nan)
+    for i, s in enumerate(starts):
+        trimmed = history[i, s:]
+        if trimmed.size <= season_length:
+            continue
+        diffs = trimmed[season_length:] - trimmed[:-season_length]
+        denom = trimmed.size - season_length
+        ms = (diffs**2).sum() / denom
+        if ms > 0:
+            out[i] = np.sqrt(ms)
     return out
 
 
@@ -61,8 +70,8 @@ def rmsse(actual: np.ndarray, predicted: np.ndarray, scale: np.ndarray) -> np.nd
     """Per-series RMSSE from aligned horizon arrays and a pre-computed scale."""
     actual = np.asarray(actual, dtype=np.float64)
     predicted = np.asarray(predicted, dtype=np.float64)
-    if actual.shape != predicted.shape or actual.shape[1:] != scale.shape:
-        raise ValueError("actual/predicted must align; scale must match series count")
+    if actual.shape != predicted.shape or actual.shape[0] != scale.shape[0]:
+        raise ValueError("actual/predicted must align; scale must have one entry per series")
     rmse = np.sqrt(((actual - predicted) ** 2).mean(axis=1))
     with np.errstate(invalid="ignore", divide="ignore"):
         out = rmse / scale

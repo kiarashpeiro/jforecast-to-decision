@@ -21,24 +21,28 @@ We therefore report, per the M5 competition's own design:
   levels of the M5 hierarchy. `< 1` beats seasonal naive.
 - **Per-store WAPE** — the operational lens managers actually use, and what the dashboard shows.
 
-### 1.2 Cross-validation protocol
+### 1.2 Splits and cross-validation protocol
 
-- Training window: `d_1 … d_(1913−28)`; validation: the final 28 days (`h=28`), matching the
-  official M5 validation split so our numbers are directly comparable to the published
-  benchmark table.
-- `StatsForecast.cross_validation(df, h=28, n_windows=1)` with window length equal to the
-  validation tail — one 28-day holdout, no shuffling (time-ordered, expanding or sliding by
-  design, never random).
-- Optional second evaluation: the `sales_train_evaluation.csv` horizon (`d_1941`, the official
-  private split) for a final one-shot check.
+Two distinct windows, in official M5 terminology:
+
+- **Internal CV window** (diagnostics/model selection): train `d_1 … d_1885`, test
+  `d_1886 … d_1913` via `StatsForecast.cross_validation(h=28, n_windows=1)` — the tail of the
+  validation-file horizon. Time-ordered, never shuffled. This drives the model-comparison
+  summary and per-store WAPE diagnostics.
+- **Official validation round** (the headline): train `d_1 … d_1913`, test `d_1914 … d_1941`
+  against `sales_train_evaluation.csv` actuals, scored with the official
+  `weights_validation.csv` — exactly the committee's public-leaderboard protocol. The training
+  frame never contains the scored window (enforced in `crossval.run_final_forecast`).
 
 ### 1.3 Benchmark scoring
 
-We score our ensemble against the official M5-methods benchmark table (see
-[BENCHMARKS.md](BENCHMARKS.md)). Success criterion: ensemble WRMSSE at or better than the
-official `Naive2`/SES benchmarks on validation; stretch: compete with the mid-pack
-statistical entries. We do not claim to beat the ML top-10 — the goal of this repo is the
-*decision layer*, and the forecast layer must be honest, reproducible, and benchmark-anchored.
+Published official benchmark WRMSSE exists only for the *private* round — so we reproduce the
+official benchmark methods (sNaive, SES, Croston, SBA, ADIDA, iMAPA, TSB, …) on our own split
+with the official weights and compare against them directly (see
+[BENCHMARKS.md](BENCHMARKS.md) for the protocol and the context table). Success criterion: the
+mean ensemble at or better than our reproduced sNaive/SES-class baselines. We do not claim to
+beat the ML top-10 — the goal of this repo is the *decision layer*, and the forecast layer must
+be honest, reproducible, and benchmark-anchored.
 
 ## 2. Decision layer (Layer 2)
 
