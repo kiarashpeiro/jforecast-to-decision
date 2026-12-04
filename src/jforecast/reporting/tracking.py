@@ -14,13 +14,14 @@ Usage::
 from __future__ import annotations
 
 import contextlib
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Iterator
 
 
 def mlflow_available() -> bool:
     try:
         import mlflow  # noqa: F401
+
         return True
     except ImportError:
         return False

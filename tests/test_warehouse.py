@@ -17,8 +17,7 @@ def test_v_store_day_aggregation(tiny_wh) -> None:
     rows = {
         (r[0], r[1]): r[2]
         for r in tiny_wh.sql(
-            "SELECT store_id, ds::VARCHAR AS ds, units "
-            "FROM v_store_day WHERE ds = '2011-01-29'"
+            "SELECT store_id, ds::VARCHAR AS ds, units FROM v_store_day WHERE ds = '2011-01-29'"
         ).fetchall()
     }
     assert rows[("CA_1", "2011-01-29")] == 0 + 1  # FOO_1: 0, FOO_2: 1

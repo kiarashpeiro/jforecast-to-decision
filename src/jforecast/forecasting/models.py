@@ -77,8 +77,7 @@ def build_ensemble(
 
     models: list = [
         Naive(alias="Naive", prediction_intervals=ci),
-        SeasonalNaive(season_length=SEASON_LENGTH, alias="SeasonalNaive",
-                      prediction_intervals=ci),
+        SeasonalNaive(season_length=SEASON_LENGTH, alias="SeasonalNaive", prediction_intervals=ci),
         SimpleExponentialSmoothing(alpha=0.1, alias="SES", prediction_intervals=ci),
         AutoETS(season_length=SEASON_LENGTH, alias="AutoETS", prediction_intervals=ci),
         Theta(season_length=SEASON_LENGTH, alias="Theta", prediction_intervals=ci),
@@ -91,8 +90,9 @@ def build_ensemble(
     if with_arima:
         from statsforecast.models import AutoARIMA
 
-        models.append(AutoARIMA(season_length=SEASON_LENGTH, alias="AutoARIMA",
-                                prediction_intervals=ci))
+        models.append(
+            AutoARIMA(season_length=SEASON_LENGTH, alias="AutoARIMA", prediction_intervals=ci)
+        )
 
     return StatsForecast(
         models=models,

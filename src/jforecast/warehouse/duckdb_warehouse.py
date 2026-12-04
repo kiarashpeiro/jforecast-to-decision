@@ -1,9 +1,14 @@
 """DuckDB SQL warehouse over the canonical Parquet store.
 
-DuckDB attaches to the Parquet directory zero-copy: the ``.duckdb`` file holds
-only *views* plus any materialized aggregates, while the data itself stays in
-compressed Parquet. Every downstream stage (forecasting, policies, reporting)
-reads through these typed views — there is exactly one definition of the data.
+DuckDB queries the Parquet directory directly: the connection is in-memory
+and every view is a query over the Parquet files, so nothing is duplicated on
+disk, no file is locked, and pipeline stages can run concurrently. Every
+downstream stage (forecasting, policies, reporting) reads through these typed
+views — there is exactly one definition of the data.
+
+Memory: connections are capped (``wide.connect``) so DuckDB and the Python
+process never compete for RAM on small machines; oversized intermediates spill
+to ``data/.duckdb_tmp``.
 
 Typical usage::
 
@@ -19,6 +24,7 @@ from pathlib import Path
 import duckdb
 
 from jforecast.config import Paths
+from jforecast.warehouse.wide import connect
 
 
 @dataclass(frozen=True)
@@ -38,17 +44,11 @@ class Warehouse:
     interim_dir: Path
 
     @classmethod
-    def open(cls, paths: Paths, read_only: bool = False) -> Warehouse:
+    def open(cls, paths: Paths) -> Warehouse:
         interim = paths.interim
         if not (interim / "sales_long.parquet").exists():
-            raise FileNotFoundError(
-                f"No Parquet store at {interim}. Run `jforecast ingest` first."
-            )
-        # In-memory connection: every view is a zero-copy query over Parquet, so
-        # there is nothing to persist — and an in-memory DB never locks a file,
-        # which lets pipeline stages run concurrently. (`paths.warehouse` remains
-        # a config slot for future materialized aggregates.)
-        con = duckdb.connect(":memory:")
+            raise FileNotFoundError(f"No Parquet store at {interim}. Run `jforecast ingest` first.")
+        con = connect(paths)
         wh = cls(con=con, interim_dir=interim)
         wh._create_views()
         return wh

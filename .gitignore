@@ -37,3 +37,7 @@ dashboard/prisma/*.db-journal
 .env.local
 .vscode/
 .idea/
+
+# --- DuckDB spill directory ---
+.duckdb_tmp/
+data/.duckdb_tmp/
