@@ -19,7 +19,6 @@
     "recharts": "^2.15.0"
   },
   "devDependencies": {
-    "@prisma/client-dev": "never",
     "@tailwindcss/postcss": "^4.0.0",
     "@types/node": "^22.0.0",
     "@types/react": "^19.0.0",

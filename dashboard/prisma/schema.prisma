@@ -1,6 +1,9 @@
 // JForecast dashboard store — a reader of pipeline artifacts (data/processed).
-// The seed script (scripts/seed.mjs) is deterministic; the UI never recomputes,
-// so numbers shown here are exactly the numbers in the reports.
+//
+// `jforecast export` writes dashboard/seed/*.json (aggregates + small
+// deterministic samples, never the raw M5 data) and `npm run db:seed` loads
+// them here. The UI never recomputes: what it shows is what the pipeline
+// produced. JSON keys are camelCase and map onto these fields 1:1.
 
 generator client {
   provider = "prisma-client-js"
@@ -11,78 +14,203 @@ datasource db {
   url      = "file:./dev.db"
 }
 
+/// key → value of assumptions.json (numbers as strings, nested values as JSON)
+model Meta {
+  key   String @id
+  value String
+}
+
+/// one row per forecast column of the validation-round scoreboard
 model WrmsseRow {
-  id      Int    @id @default(autoincrement())
-  model   String // "Ensemble" or a benchmark method name
-  wrmsse  Float
-  split   String @default("validation") // validation round, official weights
-  context String @default("reproduction") // reproduction | official-evaluation
+  id        Int    @id @default(autoincrement())
+  model     String @unique
+  wrmsse    Float
+  wape      Float
+  levels    String // JSON array: per-level WRMSSE sums, Level1 … Level12
+  nUnscored Int
 }
 
 model StoreMetric {
-  id       Int    @id @default(autoincrement())
-  storeId  String
-  model    String
-  wape     Float
-  dept     String?
-}
-
-model SeriesSnapshot {
-  id        Int    @id @default(autoincrement())
-  uniqueId  String @unique
-  itemId    String
-  deptId    String
-  storeId   String
-  stateId   String
-  catId     String
-  // compact arrays of 28 values each (validation-round horizon)
-  actual    String // JSON array of floats
-  forecast  String // JSON array (ensemble, clipped ≥ 0)
-  wape      Float?
+  id           Int    @id @default(autoincrement())
+  storeId      String
+  model        String
+  wape         Float
   horizonUnits Float
+
+  @@unique([storeId, model])
 }
 
-model PolicyRow {
-  id            Int    @id @default(autoincrement())
-  uniqueId      String
-  policy        String // "QR" | "SS"
-  paramQ        Float?
-  paramR        Float?
-  paramS        Float?
-  paramSs       Float? // "S" of (s,S)
-  sbClass       String
-  policyMode    String
-  muForecast    Float
-  sigmaHistory  Float
-  unitPrice     Float
-  safetyStock   Float
-  costDayAnalytical Float
-  fillRateAnalytical Float?
-}
-
-model CostCurvePoint {
-  id          Int    @id @default(autoincrement())
-  uniqueId    String
-  sMultiplier Float
-  s           Float
-  S           Float
-  totalCost   Float
-  fillRate    Float
-  csl         Float?
-  avgOnHand   Float
-}
-
+/// scored-window totals of one policy set (analytical | optimized | heuristic)
 model BacktestSummary {
-  id            Int    @id @default(autoincrement())
-  policySet     String // "optimized" | "heuristic"
-  totalCost     Float
-  holdingCost   Float
-  orderingCost  Float
-  shortageCost  Float
-  unitsDemanded Float
-  unitsFilled   Float
-  unitsLost     Float
-  fillRate      Float
-  costPerUnitFilled Float
-  nSeries       Int
+  id                Int    @id @default(autoincrement())
+  policySet         String @unique
+  nSeries           Int
+  totalCost         Float
+  holdingCost       Float
+  orderingCost      Float
+  shortageCost      Float
+  unitsDemanded     Float
+  unitsFilled       Float
+  unitsLost         Float
+  nOrders           Int
+  nCycles           Int
+  nStockoutCycles   Int
+  avgOnHand         Float
+  terminalOnHand    Float
+  terminalPipeline  Float
+  fillRate          Float?
+  cycleServiceLevel Float?
+  costPerUnitFilled Float?
+  holdingShare      Float?
+  orderingShare     Float?
+  shortageShare     Float?
+}
+
+/// paired cost difference of two policy sets (bootstrap 95 % CI over series)
+model BacktestComparison {
+  id                 Int    @id @default(autoincrement())
+  candidate          String
+  reference          String
+  costCandidate      Float
+  costReference      Float
+  costDifference     Float
+  relativeDifference Float
+  relativeCiLow      Float
+  relativeCiHigh     Float
+  shareSeriesCheaper Float
+  shareSeriesEqual   Float
+  fillRateCandidate  Float?
+  fillRateReference  Float?
+
+  @@unique([candidate, reference])
+}
+
+model BacktestByClass {
+  id                Int    @id @default(autoincrement())
+  sbClass           String
+  policySet         String
+  nSeries           Int
+  totalCost         Float
+  holdingCost       Float
+  orderingCost      Float
+  shortageCost      Float
+  unitsDemanded     Float
+  unitsFilled       Float
+  unitsLost         Float
+  nOrders           Int
+  nCycles           Int
+  nStockoutCycles   Int
+  avgOnHand         Float
+  terminalOnHand    Float
+  terminalPipeline  Float
+  fillRate          Float?
+  cycleServiceLevel Float?
+  costPerUnitFilled Float?
+  holdingShare      Float?
+  orderingShare     Float?
+  shortageShare     Float?
+
+  @@unique([sbClass, policySet])
+}
+
+/// policy statistics per Syntetos–Boylan class × policy class
+model PolicySummary {
+  id                     Int     @id @default(autoincrement())
+  sbClass                String
+  policy                 String
+  nSeries                Int
+  nOptimizable           Int
+  nSwitched              Int
+  nAtUpperBound          Int
+  meanSafetyMultiplier   Float?
+  meanBatchMultiplier    Float?
+  costDayAnalytical      Float
+  costDayOptimized       Float
+  inSampleImprovement    Float?
+  meanFillRateAnalytical Float?
+  meanFillRateOptimized  Float?
+
+  @@unique([sbClass, policy])
+}
+
+/// a class-stratified sample of the per-series policy table
+model PolicyRow {
+  id                     Int     @id @default(autoincrement())
+  uniqueId               String  @unique
+  deptId                 String
+  storeId                String
+  sbClass                String
+  policy                 String // QR | SS
+  muForecast             Float
+  muHistory              Float
+  sigmaHistory           Float
+  unitPrice              Float
+  priceImputed           Boolean
+  holdingCost            Float
+  stockoutCost           Float
+  orderingCost           Float
+  baseTrigger            Float
+  safetyStockAnalytical  Float
+  analyticalTrigger      Float
+  analyticalBatch        Float
+  trigger                Float
+  batch                  Float
+  orderUpTo              Float?
+  safetyMultiplier       Float?
+  batchMultiplier        Float
+  costDayAnalytical      Float
+  costDayOptimized       Float
+  inSampleImprovement    Float
+  switched               Boolean
+  atUpperBound           Boolean
+  fillRateAnalytical     Float?
+  fillRateOptimized      Float?
+  cycleServiceAnalytical Float?
+  cycleServiceOptimized  Float?
+  optimizable            Boolean
+  backtest               String // JSON: {policySet: {totalCost, fillRate, …}}
+}
+
+/// in-sample cost/service of the shipped batch over a range of safety stocks
+model CostCurvePoint {
+  id                 Int     @id @default(autoincrement())
+  uniqueId           String
+  sbClass            String
+  policy             String
+  safetyMultiplier   Float
+  shipped            Boolean
+  trigger            Float
+  batch              Float
+  orderUpTo          Float?
+  costDay            Float
+  holdingDay         Float
+  orderingDay        Float
+  shortageDay        Float
+  fillRate           Float?
+  cycleServiceLevel  Float?
+  avgOnHand          Float
+
+  @@unique([uniqueId, safetyMultiplier])
+}
+
+/// forecast vs actual of one series: history tail, scored window, every model
+model SeriesSnapshot {
+  id           Int     @id @default(autoincrement())
+  uniqueId     String  @unique
+  itemId       String
+  deptId       String
+  catId        String
+  storeId      String
+  stateId      String
+  sbClass      String
+  horizonUnits Float
+  absError     Float
+  modelWape    String // JSON {model: wape}
+  historyDates String // JSON [iso date]
+  history      String // JSON [units]
+  dates        String // JSON [iso date]
+  actual       String // JSON [units]
+  models       String // JSON {model: [28 point forecasts]}
+  pointColumn  String
+  ledger       String? // JSON [{policySet, onHand, pipeline, order, lost}]
 }
