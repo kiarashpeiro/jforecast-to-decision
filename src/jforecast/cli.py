@@ -3,15 +3,18 @@
 One command per pipeline stage, in run order::
 
     jforecast ingest --from-kaggle --evaluation   # M5 CSVs → Parquet store
-    jforecast forecast --mode final --n-jobs 4    # 10-model ensemble, d_1914…d_1941
-    jforecast verify-weights                      # recomputed vs official weights
+    jforecast forecast --mode final --n-jobs 4    # 10 models, d_1914…d_1941
+    jforecast verify-weights --official <csv>     # recomputed vs official weights
     jforecast evaluate --target final             # official WRMSSE + WAPE scoreboard
-    jforecast optimize                            # (Q,R)/(s,S) per series
-    jforecast backtest                            # SimPy closed-loop backtest
+    jforecast forecast --mode cv --sample-series 3000 --windows 3   # rolling-origin CV
+    jforecast ensemble                           # pick the combination rule on CV, apply once
+    jforecast optimize                           # analytical + cost-optimised policies per series
+    jforecast backtest                            # closed-loop backtest, three policy sets
     jforecast export                              # dashboard seed JSONs
 
-``jforecast run`` chains the stages. ``jforecast forecast --mode cv`` adds the
-rolling-origin robustness check on a stratified sample.
+``jforecast evaluate --target cv`` summarises the rolling-origin windows per
+model; ``--target final`` re-scores the validation round (including the
+CV-selected combination once ``jforecast ensemble`` has run).
 """
 
 from __future__ import annotations
@@ -176,6 +179,40 @@ def evaluate(
 
 
 @app.command()
+def ensemble() -> None:
+    """Choose the combination rule on rolling-origin CV; apply it once to the round."""
+    from jforecast.forecasting.ensemble import RULES, select_rule, write_selection
+
+    cfg = default_config()
+    with console.status(f"Scoring {len(RULES)} combination rules on the CV windows…"):
+        selection = select_rule(cfg.paths)
+        write_selection(cfg.paths, selection)
+
+    table = Table(title=f"Combination rules on rolling-origin CV — selected: {selection.name}")
+    for column in ("rule", "rmsse", "wape"):
+        table.add_column(column, justify="right" if column != "rule" else "left")
+    for rec in selection.ranking.itertuples(index=False):
+        table.add_row(
+            f"[bold]{rec.rule}[/bold]" if rec.rule == selection.name else rec.rule,
+            f"{rec.rmsse:.4f}",
+            f"{rec.wape:.4f}",
+        )
+    console.print(table)
+    console.print(f"[green]✓[/green] {selection.name}: {selection.description}")
+    console.print("   → selected_point.parquet · selected_rule.json · cv_rule_scores.csv")
+    console.print("   next: `jforecast evaluate --target final` scores it on the validation round")
+
+
+def _point_column(paths, point: str) -> str:
+    """Resolve the point forecast: the CV-selected rule when it exists."""
+    from jforecast.forecasting.evaluate_final import SELECTED, SELECTED_FILE
+
+    if point:
+        return point
+    return SELECTED if (paths.processed / SELECTED_FILE).exists() else "Ensemble"
+
+
+@app.command()
 def optimize(
     alpha: float = typer.Option(0.95, help="Nominal cycle service level of the analytical policy."),
     lead_time: int = typer.Option(3, "--lead-time", help="Supplier lead time in days."),
@@ -189,6 +226,12 @@ def optimize(
         0.30, "--lost-margin", help="Cost of a lost sale as a fraction of unit price."
     ),
     order_cost: float = typer.Option(0.50, "--order-cost", help="Fixed cost per order placed."),
+    point: str = typer.Option(
+        "",
+        "--point",
+        help="Point forecast setting the demand rate: Selected (default when available), "
+        "Ensemble, or a model column.",
+    ),
     seed: int = typer.Option(42, help="Seed of the common-random-number table."),
 ) -> None:
     """Build the per-series policy table (analytical + simulation-optimised)."""
@@ -201,7 +244,7 @@ def optimize(
         ordering_cost_fixed=order_cost,
         lead_time_days=lead_time,
         lead_time_stochastic=not deterministic_lead,
-        alpha=alpha,
+        point_column=_point_column(cfg.paths, point),
     )
     with console.status("Building policies (warehouse + point forecast + in-sample search)…"):
         table = build_policies(cfg.paths, assumptions, seed=seed)
@@ -275,23 +318,29 @@ def export(
         90, help="Training days shown before the scored window in the snapshots."
     ),
     policy_rows: int = typer.Option(300, help="Rows of the policy explorer sample."),
-    point: str = typer.Option("Ensemble", help="Point forecast column the dashboard features."),
+    point: str = typer.Option(
+        "",
+        "--point",
+        help="Point forecast the dashboard features: Selected (default when available) or a "
+        "model column such as Ensemble.",
+    ),
 ) -> None:
     """Export dashboard seed JSONs (aggregates + small samples; no raw data)."""
     from jforecast.reporting.export_dashboard import ExportConfig, export_dashboard
 
     cfg = default_config()
+    column = _point_column(cfg.paths, point)
     out = export_dashboard(
         cfg.paths,
         ExportConfig(
             n_snapshots=n_series,
             history_days=history_days,
             n_policy_rows=policy_rows,
-            point_column=point,
+            point_column=column,
         ),
     )
     files = sorted(out.glob("*.json"))
-    console.print(f"[green]✓[/green] {len(files)} seed JSONs → {out}")
+    console.print(f"[green]✓[/green] {len(files)} seed JSONs → {out} (featured forecast: {column})")
     for path in files:
         console.print(f"   {path.name}: {path.stat().st_size / 1024:,.0f} KB")
 

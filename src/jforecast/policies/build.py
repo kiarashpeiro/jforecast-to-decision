@@ -41,6 +41,8 @@ from jforecast.config import Paths
 from jforecast.duck import connect
 from jforecast.forecasting.evaluate_final import (
     ENSEMBLE,
+    SELECTED,
+    SELECTED_FILE,
     ensemble_point,
     forecast_files,
     model_columns,
@@ -48,14 +50,13 @@ from jforecast.forecasting.evaluate_final import (
 from jforecast.policies.optimize import PolicyInputs, optimize_policies, to_policy_specs
 from jforecast.policies.policies import QR, SS, CostParams, qr_policy, ss_policy
 from jforecast.sim.model import PolicySpec
-from jforecast.warehouse.duckdb_warehouse import Warehouse
+from jforecast.warehouse.duckdb_warehouse import DENSE_CLASSES, Warehouse
 from jforecast.warehouse.wide import WideHistory, load_history_matrix
 
 ANALYTICAL = "analytical"
 OPTIMIZED = "optimized"
 HEURISTIC = "heuristic"
 POLICY_SETS = (ANALYTICAL, OPTIMIZED, HEURISTIC)
-DENSE_CLASSES = ("smooth", "erratic")
 
 
 @dataclass(frozen=True)
@@ -103,28 +104,38 @@ class PolicyAssumptions:
 def point_forecast(paths: Paths, column: str = ENSEMBLE) -> pd.Series:
     """Mean point forecast over the horizon per series (the decision layer's demand rate).
 
-    ``column`` names the point forecast to read; the default is the mean
-    ensemble, computed from the model columns when the frames do not carry it.
-    Negative values are clipped to zero — a negative *rate* is meaningless.
+    ``column`` names the point forecast to read: a model column of the final
+    frames, the mean ``Ensemble`` (computed from the model columns when the
+    frames do not carry it), or the CV-selected combination ``Selected``
+    (``selected_point.parquet`` from ``jforecast ensemble``). Negative values
+    are clipped to zero — a negative *rate* is meaningless.
     """
-    files = forecast_files(paths, "final")
-    if not files:
-        raise FileNotFoundError(
-            "No final_{DEPT}.parquet in data/processed — run `jforecast forecast --mode final`"
-        )
-    frames = [pd.read_parquet(f) for f in files]
-    if column == ENSEMBLE:
-        for frame in frames:
-            if ENSEMBLE not in frame.columns:
-                frame[ENSEMBLE] = ensemble_point(frame, model_columns(frame))
-    missing = [
-        f.name for f, frame in zip(files, frames, strict=True) if column not in frame.columns
-    ]
-    if missing:
-        raise ValueError(f"point forecast column {column!r} missing from {missing}")
-    long = pd.concat([f[["unique_id", "ds", column]] for f in frames], ignore_index=True)
+    if column == SELECTED:
+        path = paths.processed / SELECTED_FILE
+        if not path.exists():
+            raise FileNotFoundError(
+                f"{SELECTED_FILE} missing — run `jforecast ensemble` (or pass --point Ensemble)"
+            )
+        long = pd.read_parquet(path)[["unique_id", "ds", SELECTED]]
+    else:
+        files = forecast_files(paths, "final")
+        if not files:
+            raise FileNotFoundError(
+                "No final_{DEPT}.parquet in data/processed — run `jforecast forecast --mode final`"
+            )
+        frames = [pd.read_parquet(f) for f in files]
+        if column == ENSEMBLE:
+            for frame in frames:
+                if ENSEMBLE not in frame.columns:
+                    frame[ENSEMBLE] = ensemble_point(frame, model_columns(frame))
+        missing = [
+            f.name for f, frame in zip(files, frames, strict=True) if column not in frame.columns
+        ]
+        if missing:
+            raise ValueError(f"point forecast column {column!r} missing from {missing}")
+        long = pd.concat([f[["unique_id", "ds", column]] for f in frames], ignore_index=True)
     if long.duplicated(["unique_id", "ds"]).any():
-        raise ValueError("duplicate (unique_id, ds) across final_{DEPT}.parquet — mixed runs?")
+        raise ValueError("duplicate (unique_id, ds) in the point forecast — mixed runs?")
     if long[column].isna().any():
         raise ValueError(f"point forecast column {column!r} has missing values")
     return long.groupby("unique_id")[column].mean().clip(lower=0.0)

@@ -43,6 +43,9 @@ from jforecast.forecasting.wrmsse import HORIZON, WrmsseScorer
 from jforecast.warehouse.wide import connect, load_history_matrix, wide_from_long
 
 ENSEMBLE = "Ensemble"
+#: the CV-selected combination rule's point forecast (see forecasting.ensemble)
+SELECTED = "Selected"
+SELECTED_FILE = "selected_point.parquet"
 OPTIONAL_MODELS: tuple[str, ...] = ("AutoARIMA",)
 _DEPARTMENT_FRAME = re.compile(r"(final|cv)_[A-Z]+_\d+")
 
@@ -120,14 +123,30 @@ def holdout_demand(paths: Paths) -> pd.DataFrame:
 
 
 def evaluate_final(paths: Paths, models: list[str] | None = None) -> FinalEval:
-    """Official-round WRMSSE + WAPE for every model and the mean ensemble.
+    """Official-round WRMSSE + WAPE for every model, the mean ensemble and —
+    when ``jforecast ensemble`` has run — the CV-selected combination.
 
     ``models`` restricts scoring to the named columns (default: all).
     """
     fcst = load_final_forecasts(paths)
     columns = model_columns(fcst)
     fcst[ENSEMBLE] = ensemble_point(fcst, columns)
-    score_cols = [*columns, ENSEMBLE] if models is None else list(dict.fromkeys(models))
+    # the CV-selected combination is scored like any other column when present
+    extra: list[str] = []
+    if (paths.processed / SELECTED_FILE).exists():
+        fcst = fcst.merge(
+            pd.read_parquet(paths.processed / SELECTED_FILE),
+            on=["unique_id", "ds"],
+            how="left",
+            validate="one_to_one",
+        )
+        if fcst[SELECTED].isna().any():
+            raise ValueError(
+                f"{SELECTED_FILE} does not cover every (unique_id, ds) of the final forecast — "
+                "re-run `jforecast ensemble` after the final forecast"
+            )
+        extra.append(SELECTED)
+    score_cols = [*extra, *columns, ENSEMBLE] if models is None else list(dict.fromkeys(models))
     unknown = [m for m in score_cols if m not in fcst.columns]
     if unknown:
         raise ValueError(f"model columns not in the forecast frame: {unknown}")

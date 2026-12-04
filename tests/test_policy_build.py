@@ -39,10 +39,10 @@ def test_point_forecast_is_the_mean_ensemble(store_writer, tmp_path) -> None:
     # a named column is read as it is; a missing one is an error
     for dept in ("FOODS_1", "HOBBIES_1"):
         frame = pd.read_parquet(paths.processed / f"final_{dept}.parquet")
-        frame["Selected"] = frame["AutoETS"] * 2.0
+        frame["Chosen"] = frame["AutoETS"] * 2.0
         frame.to_parquet(paths.processed / f"final_{dept}.parquet", index=False)
-    selected = point_forecast(paths, "Selected")
-    assert selected["FOO_1_CA_1"] == pytest.approx(4.0 * 1.15 * 2.0)
+    chosen = point_forecast(paths, "Chosen")
+    assert chosen["FOO_1_CA_1"] == pytest.approx(4.0 * 1.15 * 2.0)
     with pytest.raises(ValueError, match="missing from"):
         point_forecast(paths, "Nope")
 

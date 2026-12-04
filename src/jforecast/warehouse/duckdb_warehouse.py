@@ -22,9 +22,56 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import duckdb
+import pandas as pd
 
 from jforecast.config import Paths
 from jforecast.warehouse.wide import connect
+
+#: demand classes with dense demand (policy layer: (Q, R); ensemble: dense rules)
+DENSE_CLASSES = ("smooth", "erratic")
+
+#: Syntetos–Boylan classification (ADI < 1.32, CV² < 0.49) of every series:
+#: smooth / erratic / intermittent / lumpy / dead (never sold).
+_SERIES_SUMMARY_SQL = """
+    WITH d AS (
+        SELECT unique_id, ds, y
+        FROM read_parquet('{p}/sales_long.parquet')
+        {where}
+    ),
+    stats AS (
+        SELECT unique_id,
+               COUNT(*)                    AS n_days,
+               SUM(y)                      AS total_units,
+               SUM(CASE WHEN y = 0 THEN 1 ELSE 0 END) AS zero_days,
+               AVG(y)                      AS mean_demand,
+               STDDEV(y)                   AS sd_demand,
+               AVG(CASE WHEN y > 0 THEN y END) AS mean_nonzero,
+               STDDEV(CASE WHEN y > 0 THEN y END) AS sd_nonzero,
+               COUNT(CASE WHEN y > 0 THEN 1 END)  AS n_nonzero
+        FROM d GROUP BY unique_id
+    )
+    SELECT unique_id, n_days, total_units, zero_days,
+           mean_demand, sd_demand, mean_nonzero, sd_nonzero, n_nonzero,
+           CASE WHEN n_nonzero > 0 THEN n_days::DOUBLE / n_nonzero END AS adi,
+           CASE WHEN n_nonzero > 1
+                THEN sd_nonzero * sd_nonzero / (mean_nonzero * mean_nonzero)
+           END AS cv2,
+           CASE
+               WHEN n_nonzero = 0                    THEN 'dead'
+               WHEN (n_days::DOUBLE / n_nonzero) < 1.32
+                    AND (sd_nonzero * sd_nonzero
+                         / (mean_nonzero * mean_nonzero)) < 0.49 THEN 'smooth'
+               WHEN (n_days::DOUBLE / n_nonzero) < 1.32              THEN 'erratic'
+               WHEN (sd_nonzero * sd_nonzero
+                     / (mean_nonzero * mean_nonzero)) < 0.49         THEN 'intermittent'
+               ELSE 'lumpy'
+           END AS sb_class
+    FROM stats
+"""
+
+
+def _series_summary_sql(p: str, where: str = "") -> str:
+    return _SERIES_SUMMARY_SQL.format(p=p, where=where)
 
 
 @dataclass(frozen=True)
@@ -99,41 +146,21 @@ class Warehouse:
                 JOIN read_parquet('{p}/items.parquet') i USING (unique_id)
                 GROUP BY i.store_id, i.state_id, s.ds
             """,
-            "v_series_summary": f"""
-                WITH d AS (
-                    SELECT unique_id, ds, y
-                    FROM read_parquet('{p}/sales_long.parquet')
-                ),
-                stats AS (
-                    SELECT unique_id,
-                           COUNT(*)                    AS n_days,
-                           SUM(y)                      AS total_units,
-                           SUM(CASE WHEN y = 0 THEN 1 ELSE 0 END) AS zero_days,
-                           AVG(y)                      AS mean_demand,
-                           STDDEV(y)                   AS sd_demand,
-                           AVG(CASE WHEN y > 0 THEN y END) AS mean_nonzero,
-                           STDDEV(CASE WHEN y > 0 THEN y END) AS sd_nonzero,
-                           COUNT(CASE WHEN y > 0 THEN 1 END)  AS n_nonzero
-                    FROM d GROUP BY unique_id
-                )
-                SELECT unique_id, n_days, total_units, zero_days,
-                       mean_demand, sd_demand, mean_nonzero, sd_nonzero, n_nonzero,
-                       CASE WHEN n_nonzero > 0 THEN n_days::DOUBLE / n_nonzero END AS adi,
-                       CASE WHEN n_nonzero > 1
-                            THEN sd_nonzero * sd_nonzero / (mean_nonzero * mean_nonzero)
-                       END AS cv2,
-                       CASE
-                           WHEN n_nonzero = 0                    THEN 'dead'
-                           WHEN (n_days::DOUBLE / n_nonzero) < 1.32
-                                AND (sd_nonzero * sd_nonzero
-                                     / (mean_nonzero * mean_nonzero)) < 0.49 THEN 'smooth'
-                           WHEN (n_days::DOUBLE / n_nonzero) < 1.32              THEN 'erratic'
-                           WHEN (sd_nonzero * sd_nonzero
-                                 / (mean_nonzero * mean_nonzero)) < 0.49         THEN 'intermittent'
-                           ELSE 'lumpy'
-                       END AS sb_class
-                FROM stats
-            """,
+            "v_series_summary": _series_summary_sql(p),
         }
         for name, body in views.items():
             self.con.execute(f"CREATE OR REPLACE VIEW {name} AS {body}")
+
+
+def series_classes(con: duckdb.DuckDBPyConnection, paths: Paths, before=None) -> pd.DataFrame:
+    """``unique_id, sb_class`` per series — the ``v_series_summary`` definition.
+
+    ``before`` restricts the demand to days strictly before that date, so a
+    rolling-origin evaluation can classify a series from the history it was
+    allowed to see.
+    """
+    where = ""
+    if before is not None:
+        where = f"WHERE ds < TIMESTAMP '{pd.Timestamp(before):%Y-%m-%d %H:%M:%S}'"
+    sql = _series_summary_sql(paths.interim.as_posix(), where)
+    return con.sql(f"WITH summary AS ({sql}) SELECT unique_id, sb_class FROM summary").df()
